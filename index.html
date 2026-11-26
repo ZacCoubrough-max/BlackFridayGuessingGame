@@ -193,9 +193,10 @@ td.best{text-decoration:underline;text-underline-offset:3px}
       <div class="row"><button class="btn" id="adminGo" type="button">Unlock</button></div>
     </div>
     <div id="adminBody" hidden>
-      <p>1. Tick Entries closed once everyone is locked in. 2. Click Reveal to show everyone's guesses. 3. As sales come in, type them below (leave any box blank if it's not in yet) and click Update standings.</p>
+      <p>1. Tick Entries closed once everyone is locked in. 2. Click Reveal to show everyone's guesses. 3. Each day, type the latest week pacing below, plus Black Friday day sales once the day has closed (leave a box blank if it's not in yet), and click Update standings. 4. When the week closes, enter the final numbers, tick "These are final numbers" and click Update standings.</p>
       <label class="toggle" for="closedT"><input type="checkbox" id="closedT"> Entries closed</label>
       <div id="actualFields"></div>
+      <label class="toggle" for="finalT"><input type="checkbox" id="finalT"> These are final numbers (the week has closed)</label>
       <div class="row">
         <button class="btn" id="revealBtn" type="button">Reveal guesses to everyone</button>
         <button class="btn ghost" id="hideBtn" type="button" hidden>Hide results again</button>
@@ -217,7 +218,7 @@ td.best{text-decoration:underline;text-underline-offset:3px}
 
 <script>
 /* ===== CONFIG: paste your Apps Script web app URL here ===== */
-const API_URL = "https://script.google.com/macros/s/AKfycbzvOenjbRemolwOKiwkuIngaI-UL8Mi8cJXgTBHXciTmcSQUu3jNKQIs7l9WQW3NXmi/exec";
+const API_URL = "PASTE_YOUR_WEB_APP_URL_HERE";
 const DOORS_OPEN = new Date("2026-11-23T00:00:00+11:00");
 /* =========================================================== */
 
@@ -454,13 +455,17 @@ function renderResults(){
   const st=S.status||{}, sec=$("resultsSec");
   if(!st.revealed||!Array.isArray(st.results)){ sec.hidden=true; return; }
   sec.hidden=false;
-  const {act,rows,anyActual,allActual}=scoreRows(st.results);
+  const sc=scoreRows(st.results), {act,rows,anyActual}=sc;
+  // The organiser's "final numbers" tick is stored as actualWeek = 2 in the reveal settings.
+  const isFinal = st.actualWeek===2, allActual = sc.allActual && isFinal;
   sec.querySelector("h2").textContent = !anyActual ? "Everyone's guesses" : allActual ? "The results" : "Live standings";
-  $("resNote").textContent = !anyActual ? "Guesses are locked. Sales figures will appear here as they come in."
-    : allActual ? "Based on the sales figures entered by the organiser."
-    : "Based on the sales figures in so far. Standings will move as more numbers come in.";
+  const anyWeek=MARKETS.some(m=>act[m.code].week), dayMissing=MARKETS.some(m=>!act[m.code].day);
+  $("resNote").textContent = !anyActual ? "Guesses are locked. Pacing and sales figures will appear here as they come in."
+    : allActual ? "Final numbers, as entered by the organiser."
+    : (anyWeek&&!isFinal ? "Week guesses are measured against live pacing: the projected full-week total. Standings will move as pacing updates." : "Based on the figures in so far. Standings will move as more numbers come in.")
+      + (dayMissing ? " Black Friday day figures will be added once the day closes." : "");
   $("actuals").replaceChildren(...MARKETS.flatMap(m=>[
-    el("div",{},[document.createTextNode(`${m.emoji} ${m.code} week`),el("b",{text:act[m.code].week?fmt(act[m.code].week):"Not in yet"})]),
+    el("div",{},[document.createTextNode(`${m.emoji} ${m.code} week${isFinal?"":" pacing"}`),el("b",{text:act[m.code].week?fmt(act[m.code].week):"Not in yet"})]),
     el("div",{},[document.createTextNode(`${m.emoji} ${m.code} day`),el("b",{text:act[m.code].day?fmt(act[m.code].day):"Not in yet"})])]));
   const pod=(cls,k,nm,v)=>el("div",{class:"pod"+cls},[el("div",{class:"k",text:k}),el("div",{class:"nm",text:nm}),el("div",{class:"v",text:v})]);
   const best=f=>rows.filter(r=>f(r)!==null).sort((a,b)=>f(a)-f(b))[0];
@@ -490,8 +495,8 @@ function renderResults(){
 }
 
 /* ---- organiser ---- */
-$("actualFields").innerHTML = MARKETS.map(m=>`<div class="mkt"><h4><span class="em">${m.emoji}</span>${m.label} sales so far</h4><div class="pair">
-  <div class="field"><label for="a${m.code}w">BF week $</label><div class="money"><span>$</span><input id="a${m.code}w" inputmode="decimal" placeholder="0" autocomplete="off"></div><div class="hint" id="a${m.code}wH"></div></div>
+$("actualFields").innerHTML = MARKETS.map(m=>`<div class="mkt"><h4><span class="em">${m.emoji}</span>${m.label}</h4><div class="pair">
+  <div class="field"><label for="a${m.code}w">BF week $ (live pacing)</label><div class="money"><span>$</span><input id="a${m.code}w" inputmode="decimal" placeholder="0" autocomplete="off"></div><div class="hint" id="a${m.code}wH"></div></div>
   <div class="field"><label for="a${m.code}d">BF day $</label><div class="money"><span>$</span><input id="a${m.code}d" inputmode="decimal" placeholder="0" autocomplete="off"></div><div class="hint" id="a${m.code}dH"></div></div>
 </div></div>`).join("");
 MARKETS.forEach(m=>["w","d"].forEach(p=>{const i=$("a"+m.code+p);i.addEventListener("input",()=>hintFor(i,$("a"+m.code+p+"H")))}));
@@ -503,7 +508,7 @@ $("adminPin").addEventListener("keydown",e=>{if(e.key==="Enter")adminLogin()});
 async function adminLogin(){
   const pin=$("adminPin").value.trim(); if(!pin) return;
   try{ const r=await api({action:"admin",adminPin:pin,op:"list"}); S.adminPin=pin; S.all=r.guesses; applyStatus(r.status);
-       $("adminLogin").hidden=true; $("adminBody").hidden=false; adminSay(""); renderAll(); fillActuals(); }
+       $("adminLogin").hidden=true; $("adminBody").hidden=false; $("finalT").checked=!!(r.status&&r.status.revealed&&r.status.actualWeek===2); adminSay(""); renderAll(); fillActuals(); }
   catch(e){ adminSay(cleanErr(e),true); }
 }
 async function adminCall(op,extra){ const r=await api({action:"admin",adminPin:S.adminPin,op,...(extra||{})}); if(r.status) applyStatus(r.status); if(r.guesses){S.all=r.guesses;renderAll()} return r; }
@@ -548,7 +553,7 @@ $("revealBtn").addEventListener("click",async()=>{
     if(S.revealed) await adminCall("hide");
     if(S.closed) await adminCall("close",{closed:false});
     for(const m of MARKETS) await api({action:"submit",name:key(ACTUAL,m.code),pin:S.adminPin,week:v[m.code].w,day:v[m.code].d});
-    await adminCall("reveal",{actualWeek:v.AU.w,actualDay:v.AU.d}); // also closes entries
+    await adminCall("reveal",{actualWeek:$("finalT").checked?2:1,actualDay:1}); // also closes entries; actualWeek 2 = final numbers
     await adminCall("list");
     adminSay((anyIn?"Standings updated.":"Guesses revealed. Add sales figures whenever they come in and click Update standings.")+" Everyone sees it within 30 seconds.");
     $("resultsSec").scrollIntoView({behavior:"smooth"});
